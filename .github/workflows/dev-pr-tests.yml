@@ -1,0 +1,74 @@
+name: Dev PR Tests
+
+on:
+  pull_request:
+    branches:
+      - dev
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - ready_for_review
+
+jobs:
+  require-test-updates:
+    name: Require Tests For Feature Changes
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Ensure source changes include test changes
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          BASE_BRANCH="origin/${GITHUB_BASE_REF}"
+          git fetch origin "${GITHUB_BASE_REF}" --depth=1
+
+          FEATURE_CHANGES=$(git diff --name-only "${BASE_BRANCH}...HEAD" -- \
+            "src/**" \
+            ":!src/**/*.test.ts" \
+            ":!src/**/*.test.tsx" \
+            ":!src/**/*.spec.ts" \
+            ":!src/**/*.spec.tsx" \
+            ":!src/**/__tests__/**")
+
+          TEST_CHANGES=$(git diff --name-only "${BASE_BRANCH}...HEAD" -- \
+            "__tests__/**" \
+            "src/**/*.test.ts" \
+            "src/**/*.test.tsx" \
+            "src/**/*.spec.ts" \
+            "src/**/*.spec.tsx" \
+            "src/**/__tests__/**")
+
+          if [[ -n "${FEATURE_CHANGES}" && -z "${TEST_CHANGES}" ]]; then
+            echo "Feature files changed in src/, but no unit/UI test files were updated."
+            echo "Please add or update Jest tests (including React Native Testing Library UI tests) before merging into dev."
+            exit 1
+          fi
+
+          echo "Test update requirement satisfied."
+
+  jest:
+    name: Jest Unit and UI Tests
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --legacy-peer-deps
+
+      - name: Run Jest test suite
+        run: npm test -- --ci
